@@ -231,6 +231,29 @@ async function gate(graphqlUrl, apiKey, jobId, failOnPolicy) {
   core.info("Scan completed and passed the policy check");
 }
 
+/**
+ * The branch the uploaded code belongs to.
+ *
+ * An open pull request runs on "<number>/merge", which is not a branch, so its
+ * source branch is used. Every other event keeps GITHUB_REF_NAME, and so do two
+ * kinds of pull request: one from a fork, whose branch is not in this repository,
+ * and one from the default branch, where the merged code would be stored as the
+ * default branch's own.
+ */
+function scannedBranch() {
+  const refName = process.env.GITHUB_REF_NAME || null;
+  if (process.env.GITHUB_EVENT_NAME !== "pull_request" || !/^\d+\/merge$/.test(refName)) return refName;
+  try {
+    const event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
+    const { ref, repo } = event.pull_request.head;
+    const usable = ref && ref !== repo.default_branch && repo.full_name === process.env.GITHUB_REPOSITORY;
+    return usable ? ref : refName;
+  } catch {
+    // No readable event, or the fork was deleted (head.repo is null).
+    return refName;
+  }
+}
+
 async function run() {
   try {
     const serverUrl = core.getInput("server_url").replace(/\/+$/, "");
@@ -360,7 +383,7 @@ async function run() {
         repoUrls: [repoUrl],
         scanTypes,
         code_zip: codeZipUrl,
-        branch: process.env.GITHUB_REF_NAME || null,
+        branch: scannedBranch(),
         commit_id: process.env.GITHUB_SHA || null,
       });
       const result = Array.isArray(data?.ScheduleScan) ? data.ScheduleScan[0] : data?.ScheduleScan;
